@@ -1,0 +1,55 @@
+{
+  "workspaceName": "統合プロダクト開発サンプル",
+  "defaultLocale": "ja",
+  "projects": [
+    {
+      "id": "core-engine",
+      "name": "コアランタイム基盤",
+      "root": "./core-engine",
+      "priority": 1,
+      "taskFiles": ["TASKS.md"],
+      "stages": [
+        {
+          "id": "arch",
+          "label": "設計・基盤",
+          "headingKeywords": ["設計", "基盤"]
+        },
+        {
+          "id": "modules",
+          "label": "機能モジュール",
+          "units": [
+            {
+              "id": "MOD-01",
+              "title": "レンダリングパイプライン",
+              "requiredFiles": [
+                "src/renderer.ts",
+                "assets/pipeline-diagram.svg"
+              ],
+              "previewFile": "assets/pipeline-diagram.svg"
+            },
+            {
+              "id": "MOD-02",
+              "title": "オーディオミキサー",
+              "requiredFiles": [
+                "src/audio.ts",
+                "tests/audio.spec.ts"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "qa",
+          "label": "品質検証",
+          "headingKeywords": ["検証", "テスト"]
+        }
+      ]
+    },
+    {
+      "id": "web-client",
+      "name": "スタジオ管理クライアント",
+      "root": "./web-client",
+      "priority": 2,
+      "taskFiles": ["TASKS.md", "tasks/*.md"]
+    }
+  ]
+}

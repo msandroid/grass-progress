@@ -1,0 +1,55 @@
+{
+  "name": "grass-progress",
+  "version": "0.1.0",
+  "description": "Project-agnostic GitHub-grass visual task & progress cockpit with AI token-saving PROGRESS_AI.md digest, serverless single-HTML export, and auto-recovering local server.",
+  "type": "module",
+  "license": "MIT",
+  "author": "msandroid",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/msandroid/grass-progress.git"
+  },
+  "keywords": [
+    "progress",
+    "dashboard",
+    "heatmap",
+    "github-grass",
+    "tasks",
+    "markdown",
+    "ai-agent",
+    "token-saver",
+    "serverless"
+  ],
+  "bin": {
+    "grass-progress": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build:web": "vite build",
+    "build:serverless-ui": "vite build --config vite.serverless.config.ts",
+    "build:cli": "tsc -p tsconfig.cli.json",
+    "build": "npm run build:web && npm run build:serverless-ui && npm run build:cli",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "test": "vitest run",
+    "demo:build": "node ./dist/cli/index.js build --dir ./examples/sample-workspace --out ./examples/sample-workspace/.progress"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
