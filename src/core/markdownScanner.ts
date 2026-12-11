@@ -46,7 +46,16 @@ export function resolveMarkdownFiles(
 
   if (configuredPatterns && configuredPatterns.length > 0) {
     const allMd = collectMarkdownCandidates(projectRoot, 4);
+    // Patterns starting with "!" drop matching files (e.g. "!_template.md").
+    const negated = configuredPatterns
+      .filter((p) => p.startsWith("!"))
+      .map((p) => p.slice(1).replace(/\\/g, "/"));
+    const isNegated = (fileAbs: string): boolean => {
+      const rel = toPosixRel(projectRoot, fileAbs);
+      return negated.some((p) => rel === p || matchSimpleGlob(rel, p));
+    };
     for (const pattern of configuredPatterns) {
+      if (pattern.startsWith("!")) continue;
       const normalizedPattern = pattern.replace(/\\/g, "/");
       const direct = path.join(projectRoot, normalizedPattern);
       if (fs.existsSync(direct) && fs.statSync(direct).isFile()) {
@@ -60,7 +69,9 @@ export function resolveMarkdownFiles(
         }
       }
     }
-    return Array.from(results).sort();
+    return Array.from(results)
+      .filter((fileAbs) => !isNegated(fileAbs))
+      .sort();
   }
 
   for (const rel of DEFAULT_DISCOVERY_PATHS) {
@@ -120,34 +131,83 @@ interface ParsedCheckboxLine {
   marker: string;
   text: string;
   lineNumber: number;
+  tags: Record<string, string[]>;
+}
+
+export interface ScanOptions {
+  /** Read `1. [done] ...` style ordered items as tasks. */
+  orderedStatusItems?: boolean;
 }
 
 const CHECKBOX_RE = /^(\s*)[-*+]\s+\[([ xX/~!?-])\]\s+(.+)$/;
+const ORDERED_RE = /^(\s*)\d+[.)]\s+(.+)$/;
+const BRACKET_STATUS_RE = /^\[([^\]:]{1,24})\]\s*(.*)$/;
+const INLINE_TAG_RE = /\[([^\[\]]*?[^\s\[\]:]\s*:\s*[^\[\]]+)\]/g;
 const HEADING_RE = /^(#{1,4})\s+(.+)$/;
+
+/** Status words accepted inside brackets on ordered items, mapped to checkbox markers. */
+const BRACKET_STATUS_WORDS: Record<string, string> = {
+  done: "x",
+  complete: "x",
+  completed: "x",
+  "完了": "x",
+  "済": "x",
+  "済み": "x",
+  wip: "/",
+  doing: "/",
+  in_progress: "/",
+  "進行中": "/",
+  "着手中": "/",
+  "作業中": "/",
+  review: "?",
+  "確認待ち": "?",
+  "レビュー待ち": "?",
+  "検品待ち": "?",
+  blocked: "!",
+  "停止": "!",
+  "保留": "!",
+  "ブロック": "!",
+  todo: " ",
+  "未着手": " ",
+  "未完了": " "
+};
 
 export function scanMarkdownFiles(
   projectRoot: string,
   markdownFiles: string[],
   configuredStages?: StageConfig[],
-  defaultLabelFallback = "Tasks"
+  defaultLabelFallback = "Tasks",
+  options: ScanOptions = {}
 ): Map<string, ScannedTaskGroup> {
   const groups = new Map<string, ScannedTaskGroup>();
 
   for (const fileAbs of markdownFiles) {
     const relPath = toPosixRel(projectRoot, fileAbs);
     const raw = fs.readFileSync(fileAbs, "utf8");
-    const { frontmatter, bodyStartLine, bodyLines } = splitFrontmatter(raw);
+    const { frontmatter, bodyStartLine, bodyLines, frontmatterLists } =
+      splitFrontmatter(raw);
+    const fileTags = tagsFromFrontmatter(frontmatter, frontmatterLists);
 
     let currentHeading =
       frontmatter.stage ||
       frontmatter.category ||
       inferHeadingFromFilename(relPath, defaultLabelFallback);
 
+    // A file whose frontmatter carries `status` is one task card. Checkboxes in
+    // its body are that card's acceptance items, not tasks of their own.
+    const isCard = Boolean(frontmatter.status);
+    const cardItems: ParsedCheckboxLine[] = [];
+
     // Collect top-level and nested checkboxes per heading section
     let currentSectionItems: ParsedCheckboxLine[] = [];
 
     const flushSection = (headingLabel: string) => {
       if (currentSectionItems.length === 0) return;
+      if (isCard) {
+        cardItems.push(...currentSectionItems);
+        currentSectionItems = [];
+        return;
+      }
       const stageMatch = matchStageForHeading(headingLabel, configuredStages);
       const stageKey = stageMatch.id;
       const stageLabel = stageMatch.label;
@@ -193,16 +253,48 @@ export function scanMarkdownFiles(
       if (cbMatch) {
         const indent = cbMatch[1].replace(/\t/g, "  ").length;
         const marker = cbMatch[2];
-        const text = cleanMarkdownInline(cbMatch[3]);
+        const { text, tags } = extractInlineTags(cleanMarkdownInline(cbMatch[3]));
         const lineNumber = bodyStartLine + i + 1;
-        currentSectionItems.push({ indent, marker, text, lineNumber });
+        currentSectionItems.push({
+          indent,
+          marker,
+          text,
+          lineNumber,
+          tags: mergeTags(fileTags, tags)
+        });
+        continue;
+      }
+
+      if (options.orderedStatusItems) {
+        const olMatch = ORDERED_RE.exec(line);
+        if (olMatch) {
+          const cleaned = cleanMarkdownInline(olMatch[2]);
+          const statusMatch = BRACKET_STATUS_RE.exec(cleaned);
+          const marker = statusMatch
+            ? BRACKET_STATUS_WORDS[normalizeStatusWord(statusMatch[1])]
+            : undefined;
+          if (statusMatch && marker !== undefined) {
+            const { text, tags } = extractInlineTags(statusMatch[2]);
+            currentSectionItems.push({
+              indent: olMatch[1].replace(/\t/g, "  ").length,
+              marker,
+              text,
+              lineNumber: bodyStartLine + i + 1,
+              tags: mergeTags(fileTags, tags)
+            });
+          }
+        }
       }
     }
     flushSection(currentHeading);
 
-    // Frontmatter standalone task card (when a file in tasks/*.md has status: ... and zero checkboxes)
-    if (frontmatter.status && !CHECKBOX_RE.test(bodyLines.join("\n"))) {
-      const stageMatch = matchStageForHeading(currentHeading, configuredStages);
+    // Frontmatter task card (a file in tasks/*.md with status: ...)
+    if (isCard) {
+      const cardHeading =
+        frontmatter.stage ||
+        frontmatter.category ||
+        inferHeadingFromFilename(relPath, defaultLabelFallback);
+      const stageMatch = matchStageForHeading(cardHeading, configuredStages);
       let group = groups.get(stageMatch.id);
       if (!group) {
         group = { stageKey: stageMatch.id, stageLabel: stageMatch.label, units: [] };
@@ -212,8 +304,18 @@ export function scanMarkdownFiles(
         frontmatter,
         stageMatch.id,
         relPath,
-        group.units.length
+        group.units.length,
+        fileTags
       );
+      const criteria = cardItems.filter((it) => it.marker !== "-");
+      if (criteria.length > 0 && cardUnit.status !== "done") {
+        const checked = criteria.filter((it) => it.marker.toLowerCase() === "x");
+        cardUnit.doneSlots = checked.length;
+        cardUnit.totalSlots = criteria.length;
+        cardUnit.missingItems = criteria
+          .filter((it) => it.marker.toLowerCase() !== "x")
+          .map((it) => it.text);
+      }
       group.units.push(cardUnit);
     }
   }
@@ -291,7 +393,8 @@ function buildUnitsFromCheckboxes(
         level: ratioToGrassLevel(ratio),
         status,
         sourceRef: `${relPath}#L${parent.lineNumber}`,
-        missingItems: missing.slice(0, 5)
+        missingItems: missing.slice(0, 5),
+        tags: parent.tags
       });
     } else {
       const state = classifyCheckbox(parent.marker, parent.text);
@@ -311,7 +414,8 @@ function buildUnitsFromCheckboxes(
         level: ratioToGrassLevel(ratio),
         status: state,
         sourceRef: `${relPath}#L${parent.lineNumber}`,
-        missingItems: state === "done" ? [] : [parent.text]
+        missingItems: state === "done" ? [] : [parent.text],
+        tags: parent.tags
       });
     }
 
@@ -325,9 +429,11 @@ function buildUnitFromFrontmatterCard(
   fm: Record<string, string>,
   stageId: string,
   relPath: string,
-  existingCount: number
+  existingCount: number,
+  tags: Record<string, string[]>
 ): UnitTile {
-  const rawStatus = (fm.status || "todo").toLowerCase();
+  // "In Progress" / "in-progress" / "in_progress" all read the same
+  const rawStatus = normalizeStatusWord(fm.status || "todo");
   let status: TileStatus = "empty";
   let ratio = 0;
 
@@ -359,7 +465,8 @@ function buildUnitFromFrontmatterCard(
     level: ratioToGrassLevel(ratio),
     status,
     sourceRef: `${relPath}#L1`,
-    missingItems: status === "done" ? [] : [title]
+    missingItems: status === "done" ? [] : [title],
+    tags
   };
 }
 
@@ -409,18 +516,21 @@ function matchStageForHeading(
 
 function splitFrontmatter(raw: string): {
   frontmatter: Record<string, string>;
+  frontmatterLists: Record<string, string[]>;
   bodyStartLine: number;
   bodyLines: string[];
 } {
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   if (lines[0]?.trim() !== "---") {
-    return { frontmatter: {}, bodyStartLine: 0, bodyLines: lines };
+    return { frontmatter: {}, frontmatterLists: {}, bodyStartLine: 0, bodyLines: lines };
   }
   const fm: Record<string, string> = {};
+  const lists: Record<string, string[]> = {};
   for (let i = 1; i < Math.min(lines.length, 40); i++) {
     if (lines[i].trim() === "---") {
       return {
         frontmatter: fm,
+        frontmatterLists: lists,
         bodyStartLine: i + 1,
         bodyLines: lines.slice(i + 1)
       };
@@ -433,9 +543,87 @@ function splitFrontmatter(raw: string): {
         .trim()
         .replace(/^["']|["']$/g, "");
       if (key) fm[key] = val;
+      const listMatch = /^\[(.*)\]$/.exec(lines[i].slice(colonIdx + 1).trim());
+      if (key && listMatch) {
+        lists[key] = listMatch[1]
+          .split(",")
+          .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+          .filter(Boolean);
+      }
     }
   }
-  return { frontmatter: {}, bodyStartLine: 0, bodyLines: lines };
+  return { frontmatter: {}, frontmatterLists: {}, bodyStartLine: 0, bodyLines: lines };
+}
+
+/** Frontmatter keys that describe the card itself rather than who or where it belongs. */
+const NON_TAG_FRONTMATTER_KEYS = new Set(["id", "title", "url", "linear_id", "status"]);
+
+function tagsFromFrontmatter(
+  fm: Record<string, string>,
+  lists: Record<string, string[]>
+): Record<string, string[]> {
+  const tags: Record<string, string[]> = {};
+  for (const [rawKey, value] of Object.entries(fm)) {
+    const key = rawKey.toLowerCase();
+    if (NON_TAG_FRONTMATTER_KEYS.has(key)) continue;
+    const listed = lists[rawKey];
+    if (listed) {
+      for (const item of listed) {
+        addTag(tags, key, item);
+        // "worker/agy" inside a tags list also reads as worker: agy
+        const slash = item.indexOf("/");
+        if (slash > 0 && slash < item.length - 1) {
+          addTag(tags, item.slice(0, slash), item.slice(slash + 1));
+        }
+      }
+    } else if (value) {
+      addTag(tags, key, value);
+    }
+  }
+  return tags;
+}
+
+/**
+ * Pulls `[key: value | key: a + b / note: x]` segments out of a task line.
+ * Values split on "+" and ","; " / " starts another key.
+ */
+function extractInlineTags(text: string): {
+  text: string;
+  tags: Record<string, string[]>;
+} {
+  const tags: Record<string, string[]> = {};
+  const stripped = text.replace(INLINE_TAG_RE, (_whole, body: string) => {
+    for (const piece of body.split(/\s*\|\s*|\s+\/\s+/)) {
+      const colon = piece.indexOf(":");
+      if (colon <= 0) continue;
+      const key = piece.slice(0, colon).trim();
+      for (const v of piece.slice(colon + 1).split(/[+,]/)) {
+        addTag(tags, key, v);
+      }
+    }
+    return "";
+  });
+  return { text: stripped.replace(/\s{2,}/g, " ").trim(), tags };
+}
+
+function addTag(tags: Record<string, string[]>, rawKey: string, rawValue: string): void {
+  const key = rawKey.trim().toLowerCase();
+  const value = rawValue.trim().toLowerCase();
+  if (!key || !value) return;
+  const list = tags[key] ?? (tags[key] = []);
+  if (!list.includes(value)) list.push(value);
+}
+
+/** Inline tags replace file-level tags of the same key. */
+function mergeTags(
+  base: Record<string, string[]>,
+  override: Record<string, string[]>
+): Record<string, string[]> {
+  return { ...base, ...override };
+}
+
+function normalizeStatusWord(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
 }
 
 function inferHeadingFromFilename(relPath: string, fallback: string): string {

@@ -1,0 +1,53 @@
+{
+  "workspaceName": "配分チェックのサンプル",
+  "defaultLocale": "ja",
+  "balance": {
+    "count": "open",
+    "suggestLimit": 3,
+    "dimensions": {
+      "seat": {
+        "tagKeys": ["seat", "worker"],
+        "aliases": { "antigravity": "agy", "claude-code": "claude" },
+        "buckets": ["agy", "claude", "codex"],
+        "maxOpen": { "agy": 3, "*": 2 },
+        "maxShare": 0.6
+      },
+      "lane": {
+        "tagKeys": ["lane", "area"]
+      }
+    }
+  },
+  "projects": [
+    {
+      "id": "alpha",
+      "name": "作品アルファ",
+      "root": "./alpha",
+      "priority": 1,
+      "taskFiles": ["TASKS.md"],
+      "orderedStatusItems": true,
+      "balance": {
+        "maxOpen": 5,
+        "dimensions": {
+          "lane": { "maxOpen": { "code": 2, "asset": 1 } }
+        }
+      }
+    },
+    {
+      "id": "beta",
+      "name": "作品ベータ",
+      "root": "./shared-cards",
+      "priority": 2,
+      "taskFiles": ["*.md", "!_template.md"],
+      "include": ["product:beta"],
+      "balance": { "minShare": 0.3 }
+    },
+    {
+      "id": "other",
+      "name": "そのほか",
+      "root": "./shared-cards",
+      "priority": 3,
+      "taskFiles": ["*.md", "!_template.md"],
+      "exclude": ["product:beta"]
+    }
+  ]
+}

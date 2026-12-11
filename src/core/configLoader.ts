@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { GrassProgressConfig, Locale, ProjectConfig } from "./types.js";
+import type {
+  GrassProgressConfig,
+  Locale,
+  ProjectConfig,
+  WorkspaceBalanceConfig
+} from "./types.js";
 
 export const CONFIG_FILENAMES = [
   "grass-progress.json",
@@ -12,6 +17,7 @@ export interface ResolvedWorkspaceConfig {
   workspaceName: string;
   defaultLocale: Locale;
   projects: Array<Required<Pick<ProjectConfig, "id" | "name" | "root" | "priority">> & ProjectConfig>;
+  balance?: WorkspaceBalanceConfig;
 }
 
 export function loadWorkspaceConfig(
@@ -49,7 +55,8 @@ export function loadWorkspaceConfig(
       workspaceDir,
       workspaceName: rawConfig.workspaceName || fallbackName,
       defaultLocale,
-      projects: resolvedProjects
+      projects: resolvedProjects,
+      balance: rawConfig.balance
     };
   }
 
@@ -59,7 +66,8 @@ export function loadWorkspaceConfig(
     workspaceDir,
     workspaceName: rawConfig?.workspaceName || fallbackName,
     defaultLocale,
-    projects: autoProjects
+    projects: autoProjects,
+    balance: rawConfig?.balance
   };
 }
 

@@ -2,6 +2,7 @@ import path from "node:path";
 import { loadWorkspaceConfig } from "./configLoader.js";
 import { collectProjectCalendar, mergeCalendars } from "./gitActivity.js";
 import { resolveMarkdownFiles, scanMarkdownFiles } from "./markdownScanner.js";
+import { computeBalanceReport, unitPassesSelectors } from "./balance.js";
 import { evaluateSlotUnits } from "./slotScanner.js";
 import {
   ratioToGrassLevel,
@@ -38,8 +39,19 @@ export function collectVisualProgress(
       projectRoot,
       mdFiles,
       projCfg.stages,
-      defaultStageLabel
+      defaultStageLabel,
+      { orderedStatusItems: projCfg.orderedStatusItems }
     );
+    if (projCfg.include?.length || projCfg.exclude?.length) {
+      for (const group of mdGroups.values()) {
+        group.units = group.units.filter((u) =>
+          unitPassesSelectors(u, projCfg.include, projCfg.exclude)
+        );
+      }
+      for (const [key, group] of mdGroups.entries()) {
+        if (group.units.length === 0) mdGroups.delete(key);
+      }
+    }
 
     const stages: StageSummary[] = [];
     const consumedMdKeys = new Set<string>();
@@ -94,13 +106,20 @@ export function collectVisualProgress(
   }
   const availableYears = Array.from(yearsSet).sort((a, b) => b - a);
 
+  const hasBalanceConfig =
+    Boolean(resolved.balance) || resolved.projects.some((p) => Boolean(p.balance));
+  const balance = hasBalanceConfig
+    ? computeBalanceReport(projects, resolved.projects, resolved.balance)
+    : undefined;
+
   return {
     workspaceName: resolved.workspaceName,
     generatedAt: now.toISOString(),
     defaultLocale: resolved.defaultLocale,
     availableYears,
     projects,
-    calendarByProject
+    calendarByProject,
+    ...(balance ? { balance } : {})
   };
 }
 
