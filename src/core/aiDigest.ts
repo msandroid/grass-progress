@@ -1,3 +1,4 @@
+import { balanceDigestLines } from "./balanceText.js";
 import type {
   CalendarDay,
   Locale,
@@ -91,6 +92,11 @@ export function generateAiDigestMarkdown(
     lines.push(
       `- total:${mom.all} | code:${mom.code} | assets:${mom.assets} | tasks:${mom.tasks}`
     );
+  }
+
+  if (payload.balance) {
+    lines.push("");
+    lines.push(...balanceDigestLines(payload.balance, lang));
   }
 
   return lines.join("\n") + "\n";

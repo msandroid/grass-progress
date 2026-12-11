@@ -2,6 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { formatBalanceReport, hasOverload } from "../core/balanceText.js";
+import { collectVisualProgress } from "../core/collector.js";
 import type { GrassProgressConfig, Locale } from "../core/types.js";
 import { buildServerlessArtifacts } from "./buildServerless.js";
 import { runServeCommand } from "./serveKeepalive.js";
@@ -17,6 +19,8 @@ async function main(): Promise<void> {
       host: { type: "string" },
       keepalive: { type: "boolean", default: false },
       force: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
+      strict: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "v", default: false }
     }
@@ -51,6 +55,29 @@ async function main(): Promise<void> {
       `[DONE] AI Digest (${result.aiDigestLineCount} lines) : ${result.aiDigestPath}`
     );
     console.log(`[DONE] JSON Telemetry  : ${result.jsonPath}`);
+    return;
+  }
+
+  if (subcommand === "balance") {
+    const payload = collectVisualProgress({ targetDir, locale });
+    const lang = locale ?? payload.defaultLocale;
+    if (!payload.balance) {
+      console.error(
+        lang === "ja"
+          ? `[ERROR] grass-progress.json に "balance" がありません: ${targetDir}`
+          : `[ERROR] No "balance" section in grass-progress.json: ${targetDir}`
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (values.json) {
+      console.log(JSON.stringify(payload.balance, null, 2));
+    } else {
+      process.stdout.write(formatBalanceReport(payload.balance, lang));
+    }
+    if (values.strict && hasOverload(payload.balance)) {
+      process.exitCode = 2;
+    }
     return;
   }
 
@@ -118,6 +145,7 @@ Usage:
   grass-progress init  [--dir <path>] [--lang ja|en] [--force]
   grass-progress build [--dir <path>] [--out <dir>] [--lang ja|en]
   grass-progress serve [--dir <path>] [--port 5180] [--host 127.0.0.1] [--lang ja|en] [--keepalive]
+  grass-progress balance [--dir <path>] [--lang ja|en] [--json] [--strict]
 
 Options:
   -d, --dir <path>    Target workspace or repository root (default: current directory)
@@ -126,6 +154,8 @@ Options:
   -p, --port <port>   HTTP port for serve mode (default: 5180)
       --host <host>   Bind address for serve mode (default: 127.0.0.1)
       --keepalive     Auto-restart server worker on crash or healthcheck timeout
+      --json          balance: print the report as JSON
+      --strict        balance: exit with code 2 when work is piled up somewhere
   -h, --help          Show this help message
   -v, --version       Show CLI version
 `);

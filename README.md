@@ -104,6 +104,65 @@ node ./dist/cli/index.js init --dir /path/to/your-project
 
 ---
 
+## 作業の偏りを見る / Workload Balance
+
+タスクが特定の作品・担当（席）・レーンに積み上がっていないかを数え、上限超えと偏りを出し、次に手を付けるとよい未着手タスクを挙げます。
+Counts open work per project, seat and lane, reports caps and skew, and suggests queued tasks that spread the load.
+
+```bash
+node dist/cli/index.js balance --dir ./my-workspace            # 日本語の報告 / report
+node dist/cli/index.js balance --dir ./my-workspace --json     # 機械向け / JSON
+node dist/cli/index.js balance --dir ./my-workspace --strict   # 上限超えで終了コード 2 / exit 2 on overload
+```
+
+タグはタスクの行末の `[lane: code | seat: claude + agy]` と、カードの Frontmatter（`worker`、`area`、`tags: [product/x]` など）から読みます。番号付きの `1. **[完了] ID タイトル**` 形式は `orderedStatusItems: true` で読みます。
+Tags come from inline `[key: value | key: a + b]` segments and from frontmatter fields and `tags: [key/value]` lists. Numbered `1. **[done] ID title**` items are read when `orderedStatusItems` is true.
+
+```json
+{
+  "balance": {
+    "count": "open",
+    "suggestLimit": 5,
+    "dimensions": {
+      "seat": {
+        "tagKeys": ["seat", "worker"],
+        "aliases": { "antigravity": "agy" },
+        "maxOpen": { "agy": 3, "*": 2 },
+        "maxShare": 0.6
+      },
+      "lane": { "tagKeys": ["lane", "area"] }
+    }
+  },
+  "projects": [
+    {
+      "id": "alpha",
+      "root": "./alpha",
+      "priority": 1,
+      "taskFiles": ["TASKS.md"],
+      "orderedStatusItems": true,
+      "balance": {
+        "maxOpen": 5,
+        "dimensions": { "lane": { "maxOpen": { "code": 2, "asset": 1 } } }
+      }
+    },
+    {
+      "id": "beta",
+      "root": "./shared-cards",
+      "taskFiles": ["*.md"],
+      "include": ["product:beta"],
+      "balance": { "minShare": 0.3 }
+    }
+  ]
+}
+```
+
+- `count`: `open`（未完了すべて）か `active`（着手中・確認待ち・停止だけ）。/ count all open work or only started work.
+- 作品ごとの `balance` は全体の設定に上書きで重なります。/ Per-project `balance` overrides the workspace dimensions.
+- `include` / `exclude` はタグで台帳を作品に分けます（`key:value`、`key:*`、`key`）。/ Split a shared ledger into projects by tag selectors.
+- 動く例: `examples/balance-workspace`。/ Working example: `examples/balance-workspace`.
+
+---
+
 ## ライセンス / License
 
 MIT License - Copyright (c) 2026 msandroid
